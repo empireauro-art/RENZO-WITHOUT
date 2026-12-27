@@ -1,0 +1,28 @@
+RENZO WITHOUT stage 2 r6 - verification, 2026-12-27
+
+## javac (Android 23 android.jar, stand-in AdvertisingIdClient)
+PASS
+## parser, storage, export checks
+PASS appsflyer full
+PASS incomplete export
+PASS singular
+PASS adjust gaid only
+PASS zero gaid rejected
+PASS lookalike host
+PASS empty result not saved
+PASS time read back as string
+PASS stored export
+PASS stale sdid dropped on gaid change
+PASS records are per app
+PASS no silent choice
+PASS user choice
+PASS single candidate
+PASS clear
+## workflow
+actionlint PASS
+## XML
+PASS 5 files
+## NOT RUN
+Gradle build: the Gradle distribution download failed in the authoring environment.
+GitHub Actions, APKs, device tests, TLS trust test: not run.
+r6: SDK install step passed a simulation with a mock sdkmanager (not real Google tooling).

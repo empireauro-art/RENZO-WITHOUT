@@ -1,0 +1,11 @@
+plugins { id 'com.android.application' }
+android {
+    namespace = 'com.renzo.without.sample'
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 0
+        }
+    }
+    buildToolsVersion = "37.0.0"
+    defaultConfig { applicationId = 'com.renzo.without.sample'; minSdk = 29; targetSdk = 37 }
+}
