@@ -90,6 +90,7 @@ public class MainActivity extends Activity {
     private TextView gaidValue;
     private TextView gaidCopy;
     private TextView scanStatus;
+    private TextView clearButton;
     private TextView filterAll;
     private TextView filterDetected;
     private EditText searchInput;
@@ -97,6 +98,7 @@ public class MainActivity extends Activity {
     private GridView appGrid;
     private BaseAdapter adapter;
     private boolean detectedOnly;
+    private View bootSplash;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -104,10 +106,15 @@ public class MainActivity extends Activity {
         getWindow().setNavigationBarColor(BG_VOID);
 
         store = new RecordStore(this);
-        selected = store.selected();
+        Set<String> previousSelection = store.selected();
         active = store.active();
-        if (active != null && !selected.contains(active)) active = null;
-        if (active == null && !selected.isEmpty()) active = selected.iterator().next();
+        if (active == null && !previousSelection.isEmpty()) {
+            active = previousSelection.iterator().next();
+        }
+        selected = new HashSet<>();
+        if (active != null) selected.add(active);
+        store.setSelected(selected);
+        store.setActive(active);
 
         FrameLayout stage = new FrameLayout(this);
         stage.addView(new TelemetryRootView(this),
@@ -145,6 +152,7 @@ public class MainActivity extends Activity {
         updateFilterLabels();
         if (savedInstanceState == null) {
             animateEntrance(header, gaidSection, inspectorSection, radarSection);
+            showBootSplash(stage);
         }
         loadApps(true);
         loadGaid();
@@ -178,7 +186,7 @@ public class MainActivity extends Activity {
         title.setLetterSpacing(0.08f);
         title.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
         nameBlock.addView(title);
-        TextView subtitle = text("SIGNAL INTELLIGENCE  /  APP RECON", 8.5f, CYAN_PLASMA, Typeface.MONOSPACE);
+        TextView subtitle = text("WITHOUT ROOT  //  SIGNAL INTELLIGENCE", 8.0f, 0xFF7DF9FF, Typeface.MONOSPACE);
         subtitle.setLetterSpacing(0.08f);
         subtitle.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
         nameBlock.addView(subtitle);
@@ -322,20 +330,11 @@ public class MainActivity extends Activity {
             }
         };
         appGrid.setAdapter(adapter);
-        appGrid.setOnItemClickListener((parent, view, position, id) -> toggleSelection(visibleApps.get(position)));
-        appGrid.setOnItemLongClickListener((parent, view, position, id) -> {
-            App app = visibleApps.get(position);
-            if (!selected.contains(app.pkg)) return false;
-            active = app.pkg;
-            store.setActive(active);
-            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-            renderInspector();
-            refreshGrid();
-            return true;
-        });
+        appGrid.setOnItemClickListener((parent, view, position, id) ->
+                activateTarget(visibleApps.get(position)));
         panel.addView(appGrid, new LinearLayout.LayoutParams(-1, -2));
 
-        TextView method = text("DISCOVERY METHOD  ·  INSTALLED APK DEX SIGNATURES\nNO NETWORK TRAFFIC IS CAPTURED IN THIS STAGE", 8.5f, TEXT_SECONDARY, Typeface.MONOSPACE);
+        TextView method = text("DISCOVERY METHOD  ·  INSTALLED APK DEX SIGNATURES\nNO LIVE TRAFFIC CAPTURE IS ACTIVE IN THIS BUILD", 8.5f, TEXT_SECONDARY, Typeface.MONOSPACE);
         method.setGravity(Gravity.LEFT);
         method.setLineSpacing(dp(3), 1f);
         LinearLayout.LayoutParams methodParams = new LinearLayout.LayoutParams(-1, -2);
@@ -353,7 +352,7 @@ public class MainActivity extends Activity {
         scanButton.setOnClickListener(v -> loadApps(true));
         dock.addView(scanButton, new LinearLayout.LayoutParams(0, dp(50), 1f));
 
-        TextView clearButton = dockButton("✕  CLEAR CAPTURED", 0xFFFF6B78);
+        clearButton = dockButton("✕  CLEAR CAPTURED", 0xFFFF6B78);
         clearButton.setOnClickListener(v -> {
             if (active == null) {
                 Toast.makeText(this, "Choose a target first", Toast.LENGTH_SHORT).show();
@@ -362,7 +361,11 @@ public class MainActivity extends Activity {
             store.records.clear(active);
             renderInspector();
             refreshGrid();
-            Toast.makeText(this, "Captured records cleared", Toast.LENGTH_SHORT).show();
+            clearButton.setText("CLEARED TARGET ✓");
+            clearButton.setTextColor(EMERALD_SIGNAL);
+            clearButton.removeCallbacks(resetClearButton);
+            clearButton.postDelayed(resetClearButton, 1400L);
+            Toast.makeText(this, "Captured records cleared for active target", Toast.LENGTH_SHORT).show();
         });
         LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(0, dp(50), 1f);
         clearParams.leftMargin = dp(10);
@@ -378,7 +381,7 @@ public class MainActivity extends Activity {
             TextView emptyTitle = text("NO TARGET LOCKED", 14, TEXT_PRIMARY, Typeface.create("sans-serif-black", Typeface.NORMAL));
             emptyTitle.setGravity(Gravity.LEFT);
             inspectorPanel.addView(emptyTitle);
-            TextView prompt = text("Tap any application in the radar below to inspect its SDK signatures and add it to your target queue.", 11, TEXT_SECONDARY, Typeface.create("sans-serif", Typeface.NORMAL));
+            TextView prompt = text("Tap any application below to make it the single active target and inspect its SDK signatures.", 11, TEXT_SECONDARY, Typeface.create("sans-serif", Typeface.NORMAL));
             prompt.setGravity(Gravity.LEFT);
             prompt.setLineSpacing(dp(4), 1f);
             LinearLayout.LayoutParams promptParams = new LinearLayout.LayoutParams(-1, -2);
@@ -509,13 +512,12 @@ public class MainActivity extends Activity {
 
     private View appCell(App app) {
         boolean isActive = app.pkg.equals(active);
-        boolean isQueued = selected.contains(app.pkg);
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.HORIZONTAL);
         cell.setGravity(Gravity.CENTER_VERTICAL);
         cell.setPadding(dp(10), dp(9), dp(8), dp(9));
         cell.setMinimumHeight(dp(88));
-        cell.setBackground(surface(isActive ? CYAN_PLASMA : isQueued ? EMERALD_SIGNAL : BORDER_SUBTLE, 16));
+        cell.setBackground(surface(isActive ? CYAN_PLASMA : BORDER_SUBTLE, 16));
         cell.setLayoutParams(new AbsListView.LayoutParams(-1, dp(88)));
 
         ImageView icon = new ImageView(this);
@@ -531,9 +533,8 @@ public class MainActivity extends Activity {
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         info.addView(name);
 
-        TextView status = text(isActive ? "ACTIVE TARGET" : isQueued ? "QUEUED" : "TAP TO INSPECT",
-                7.5f, isActive ? CYAN_PLASMA : isQueued ? EMERALD_SIGNAL : TEXT_SECONDARY,
-                Typeface.MONOSPACE);
+        TextView status = text(isActive ? "ACTIVE TARGET" : "TAP TO INSPECT",
+                7.5f, isActive ? CYAN_PLASMA : TEXT_SECONDARY, Typeface.MONOSPACE);
         status.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(-1, -2);
         statusParams.topMargin = dp(3);
@@ -588,19 +589,18 @@ public class MainActivity extends Activity {
         return wrapper;
     }
 
-    private void toggleSelection(App app) {
-        if (selected.contains(app.pkg)) {
-            selected.remove(app.pkg);
-            if (app.pkg.equals(active)) active = selected.isEmpty() ? null : selected.iterator().next();
-        } else {
-            selected.add(app.pkg);
-            active = app.pkg;
-        }
+    private void activateTarget(App app) {
+        if (app == null) return;
+        boolean changed = !app.pkg.equals(active);
+        active = app.pkg;
+        selected.clear();
+        selected.add(app.pkg);
         store.setSelected(selected);
         store.setActive(active);
-        if (selected.contains(app.pkg) && !found.containsKey(app.pkg)) scan(app);
+        if (!found.containsKey(app.pkg)) scan(app);
         renderInspector();
         refreshGrid();
+        if (changed) animateInspectorTransition();
     }
 
     private void updateFilterLabels() {
@@ -665,6 +665,12 @@ public class MainActivity extends Activity {
                 if (isDestroyed()) return;
                 apps.clear();
                 apps.addAll(list);
+                if (active != null && findApp(active) == null) {
+                    active = null;
+                    selected.clear();
+                    store.setActive(null);
+                    store.setSelected(selected);
+                }
                 refreshGrid();
                 renderInspector();
                 if (scanAll) {
@@ -786,6 +792,176 @@ public class MainActivity extends Activity {
         if (clipboard != null) {
             clipboard.setPrimaryClip(ClipData.newPlainText("RENZO PRIME " + label, value));
             Toast.makeText(this, label + " copied", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private final Runnable resetClearButton = () -> {
+        if (clearButton != null) {
+            clearButton.setText("✕  CLEAR CAPTURED");
+            clearButton.setTextColor(0xFFFF6B78);
+        }
+    };
+
+    private void animateInspectorTransition() {
+        if (inspectorPanel == null) return;
+        inspectorPanel.animate().cancel();
+        inspectorPanel.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        inspectorPanel.setAlpha(0.35f);
+        inspectorPanel.setTranslationY(dp(6));
+        inspectorPanel.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(180L)
+                .setInterpolator(new DecelerateInterpolator())
+                .withEndAction(() -> {
+                    inspectorPanel.setAlpha(1f);
+                    inspectorPanel.setTranslationY(0f);
+                    inspectorPanel.setLayerType(View.LAYER_TYPE_NONE, null);
+                })
+                .start();
+    }
+
+    private void showBootSplash(FrameLayout host) {
+        FrameLayout overlay = new FrameLayout(this);
+        overlay.setBackgroundColor(BG_VOID);
+        overlay.addView(new TelemetryRootView(this),
+                new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout centre = new LinearLayout(this);
+        centre.setOrientation(LinearLayout.VERTICAL);
+        centre.setGravity(Gravity.CENTER);
+        FrameLayout.LayoutParams centreParams = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
+        overlay.addView(centre, centreParams);
+
+        FrameLayout emblem = new FrameLayout(this);
+        LinearLayout.LayoutParams emblemParams = new LinearLayout.LayoutParams(dp(124), dp(124));
+        emblemParams.bottomMargin = dp(18);
+        centre.addView(emblem, emblemParams);
+
+        CrownMarkView radar = new CrownMarkView(this);
+        emblem.addView(radar, new FrameLayout.LayoutParams(dp(82), dp(82), Gravity.CENTER));
+        emblem.addView(new ScanningLensView(this),
+                new FrameLayout.LayoutParams(dp(118), dp(118), Gravity.CENTER));
+
+        TextView brand = text("RENZO PRIME", 26, TEXT_PRIMARY,
+                Typeface.create("sans-serif-black", Typeface.NORMAL));
+        brand.setLetterSpacing(0.18f);
+        brand.setShadowLayer(dp(14), 0, 0, 0x997DF9FF);
+        brand.getPaint().setShader(new LinearGradient(0, 0, dp(280), 0,
+                new int[]{0xFFE0F7FA, 0xFF7DF9FF, 0xFF00E5FF},
+                null, Shader.TileMode.CLAMP));
+        centre.addView(brand);
+
+        TextView tagline = text("WITHOUT ROOT  //  TELEMETRY ENGINE", 9, 0xFF7DF9FF,
+                Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        tagline.setLetterSpacing(0.10f);
+        tagline.setPadding(dp(14), dp(9), dp(14), dp(9));
+        tagline.setBackground(surface(0x667DF9FF, 24));
+        LinearLayout.LayoutParams taglineParams = new LinearLayout.LayoutParams(-2, -2);
+        taglineParams.topMargin = dp(13);
+        centre.addView(tagline, taglineParams);
+
+        TextView footer = text("APP SIGNATURE SCAN  ·  PRIVATE BY DESIGN", 8, TEXT_SECONDARY,
+                Typeface.MONOSPACE);
+        footer.setLetterSpacing(0.05f);
+        LinearLayout.LayoutParams footerParams = new LinearLayout.LayoutParams(-2, -2);
+        footerParams.topMargin = dp(22);
+        centre.addView(footer, footerParams);
+
+        host.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+        bootSplash = overlay;
+        overlay.postDelayed(() -> overlay.animate()
+                .alpha(0f)
+                .setDuration(280L)
+                .setInterpolator(new DecelerateInterpolator())
+                .withEndAction(() -> {
+                    if (overlay.getParent() instanceof ViewGroup) {
+                        ((ViewGroup) overlay.getParent()).removeView(overlay);
+                    }
+                    if (bootSplash == overlay) bootSplash = null;
+                })
+                .start(), 1350L);
+    }
+
+    private final class ScanningLensView extends View {
+        private final Paint track = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint beam = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint lens = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint handle = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private android.animation.ValueAnimator scanAnimator;
+        private float scanPosition = 0f;
+
+        ScanningLensView(Context context) {
+            super(context);
+            track.setStyle(Paint.Style.STROKE);
+            beam.setStyle(Paint.Style.STROKE);
+            beam.setStrokeCap(Paint.Cap.ROUND);
+            lens.setStyle(Paint.Style.STROKE);
+            handle.setStyle(Paint.Style.STROKE);
+            handle.setStrokeCap(Paint.Cap.ROUND);
+            setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            setContentDescription("Animated ice-blue scanning lens");
+        }
+
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            scanAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f);
+            scanAnimator.setDuration(1450L);
+            scanAnimator.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            scanAnimator.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+            scanAnimator.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+            scanAnimator.addUpdateListener(value -> {
+                scanPosition = (Float) value.getAnimatedValue();
+                invalidate();
+            });
+            scanAnimator.start();
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            if (scanAnimator != null) {
+                scanAnimator.cancel();
+                scanAnimator.removeAllUpdateListeners();
+                scanAnimator = null;
+            }
+            super.onDetachedFromWindow();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float density = getResources().getDisplayMetrics().density;
+            float width = getWidth();
+            float height = getHeight();
+            float cx = width * 0.5f;
+            float cy = height * 0.5f;
+            float radius = Math.min(width, height) * 0.43f;
+
+            track.setStrokeWidth(0.8f * density);
+            track.setColor(0x557DF9FF);
+            canvas.drawCircle(cx, cy, radius, track);
+
+            float y = cy + (scanPosition - 0.5f) * radius * 1.05f;
+            beam.setStrokeWidth(1.25f * density);
+            beam.setColor(0xBB7DF9FF);
+            canvas.drawLine(cx - radius * 0.92f, y, cx + radius * 0.92f, y, beam);
+
+            float x = cx - radius * 0.78f + scanPosition * radius * 1.56f;
+            lens.setStrokeWidth(1.7f * density);
+            lens.setColor(0xFF7DF9FF);
+            lens.setShadowLayer(5f * density, 0, 0, 0x997DF9FF);
+            canvas.drawCircle(x, y, 8.5f * density, lens);
+            lens.clearShadowLayer();
+
+            handle.setStrokeWidth(2f * density);
+            handle.setColor(0xFFE0F7FA);
+            canvas.drawLine(x + 6f * density, y + 6f * density,
+                    x + 12f * density, y + 12f * density, handle);
+
+            beam.setStrokeWidth(1f * density);
+            beam.setColor(0x997DF9FF);
+            canvas.drawLine(x - 12f * density, y, x - 5f * density, y, beam);
+            canvas.drawLine(x + 5f * density, y, x + 12f * density, y, beam);
+            canvas.drawLine(x, y - 12f * density, x, y - 5f * density, beam);
+            canvas.drawLine(x, y + 5f * density, x, y + 12f * density, beam);
         }
     }
 
