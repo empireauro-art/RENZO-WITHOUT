@@ -447,7 +447,7 @@ public class MainActivity extends Activity {
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         TextView exportButton = dockButton("↑  COPY FULL EXPORT",
-                store.records.export(active, sdk()) == null ? TEXT_SECONDARY : EMERALD_SIGNAL);
+                export() == null ? TEXT_SECONDARY : EMERALD_SIGNAL);
         exportButton.setOnClickListener(v -> {
             if (needsChoice()) {
                 chooseSdk();
