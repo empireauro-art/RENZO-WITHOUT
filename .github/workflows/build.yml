@@ -1,5 +1,9 @@
 name: build
 on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -29,11 +33,19 @@ jobs:
       - name: Collect the three APKs
         run: |
           mkdir apks
-          cp app/build/outputs/apk/debug/app-debug.apk apks/renzo-without-debug.apk
-          cp app/build/outputs/apk/release/app-release.apk apks/renzo-without-release-TESTING-debug-signed.apk
-          cp sample/build/outputs/apk/debug/sample-debug.apk apks/renzo-tls-sample-debug.apk
-      - uses: actions/upload-artifact@v7
-        with:
-          name: renzo-without-apks
-          path: apks/*.apk
-          if-no-files-found: error
+          cp app/build/outputs/apk/debug/app-debug.apk apks/RENZO-WITHOUT-Debug.apk
+          cp app/build/outputs/apk/release/app-release.apk apks/RENZO-WITHOUT-Release-TESTING-debug-signed.apk
+          cp sample/build/outputs/apk/debug/sample-debug.apk apks/RENZO-TLS-Sample-Debug.apk
+      - name: Publish direct HTTPS APK downloads
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          command -v gh
+          gh release create "stage2-${GITHUB_RUN_ID}" \
+            apks/RENZO-WITHOUT-Debug.apk \
+            apks/RENZO-WITHOUT-Release-TESTING-debug-signed.apk \
+            apks/RENZO-TLS-Sample-Debug.apk \
+            --title "RENZO WITHOUT Stage 2 - Run ${GITHUB_RUN_NUMBER}" \
+            --notes "Built from commit ${GITHUB_SHA}. The Release APK is debug-signed and intended for testing only." \
+            --prerelease
