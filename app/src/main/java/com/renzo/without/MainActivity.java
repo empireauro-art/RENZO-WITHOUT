@@ -44,6 +44,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.google.android.gms.ads.identifier.AdvertisingIdClient;
+import com.renzo.without.capture.RenzoVpnService;
 import com.renzo.without.parser.Records;
 import com.renzo.without.parser.SdkParser;
 
