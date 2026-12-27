@@ -911,7 +911,7 @@ public class MainActivity extends Activity {
             float step = dp(22);
             for (float y = dp(10); y < height; y += step) {
                 for (float x = dp(10); x < width; x += step) {
-                    canvas.drawCircle(x, y, dp(0.7f), paint);
+                    canvas.drawCircle(x, y, 0.7f * getResources().getDisplayMetrics().density, paint);
                 }
             }
             paint.setStyle(Paint.Style.STROKE);
