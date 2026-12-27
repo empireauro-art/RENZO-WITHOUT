@@ -36,6 +36,24 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk apks/RENZO-WITHOUT-Debug.apk
           cp app/build/outputs/apk/release/app-release.apk apks/RENZO-WITHOUT-Release-TESTING-debug-signed.apk
           cp sample/build/outputs/apk/debug/sample-debug.apk apks/RENZO-TLS-Sample-Debug.apk
+      - name: Upload RENZO WITHOUT Debug as a separate artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: RENZO-WITHOUT-Debug
+          path: apks/RENZO-WITHOUT-Debug.apk
+          if-no-files-found: error
+      - name: Upload RENZO WITHOUT Release as a separate artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: RENZO-WITHOUT-Release-TESTING
+          path: apks/RENZO-WITHOUT-Release-TESTING-debug-signed.apk
+          if-no-files-found: error
+      - name: Upload RENZO TLS Sample as a separate artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: RENZO-TLS-Sample-Debug
+          path: apks/RENZO-TLS-Sample-Debug.apk
+          if-no-files-found: error
       - name: Publish direct HTTPS APK downloads
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
