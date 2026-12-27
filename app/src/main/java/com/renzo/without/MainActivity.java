@@ -3,11 +3,14 @@ package com.renzo.without;
 import android.animation.Animator;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
+import android.net.VpnService;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Canvas;
@@ -19,6 +22,7 @@ import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -91,6 +95,7 @@ public class MainActivity extends Activity {
     private TextView gaidCopy;
     private TextView scanStatus;
     private TextView clearButton;
+    private TextView captureButton;
     private TextView filterAll;
     private TextView filterDetected;
     private EditText searchInput;
@@ -98,7 +103,43 @@ public class MainActivity extends Activity {
     private GridView appGrid;
     private BaseAdapter adapter;
     private boolean detectedOnly;
+    private boolean captureRunning;
+    private String lastObservedHost;
+    private boolean captureReceiverRegistered;
+    private static final int VPN_PERMISSION_REQUEST = 7301;
     private View bootSplash;
+
+    private final BroadcastReceiver captureReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
+            String action = intent.getAction();
+            if (RenzoVpnService.ACTION_STATUS.equals(action)) {
+                captureRunning = intent.getBooleanExtra("running", false);
+                String message = intent.getStringExtra("message");
+                updateCaptureButton();
+                renderInspector();
+                if (!captureRunning && message != null
+                        && message.toLowerCase(java.util.Locale.ROOT).contains("failed")) {
+                    Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+                }
+            } else if (RenzoVpnService.ACTION_DATA.equals(action)) {
+                String pkg = intent.getStringExtra("package");
+                if (active != null && active.equals(pkg)) renderInspector();
+            } else if (RenzoVpnService.ACTION_EVENT.equals(action)) {
+                String host = intent.getStringExtra("host");
+                String protocol = intent.getStringExtra("protocol");
+                if ("ERROR".equals(protocol)) {
+                    Toast.makeText(MainActivity.this, host == null ? "Proxy inspection error" : host,
+                            Toast.LENGTH_SHORT).show();
+                } else if (host != null) {
+                    lastObservedHost = host;
+                    if (scanStatus != null) {
+                        scanStatus.setText((protocol == null ? "SEEN" : protocol) + " · " + host);
+                    }
+                }
+            }
+        }
+    };
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -158,7 +199,43 @@ public class MainActivity extends Activity {
         loadGaid();
     }
 
+    @Override protected void onStart() {
+        super.onStart();
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(RenzoVpnService.ACTION_STATUS);
+        filter.addAction(RenzoVpnService.ACTION_DATA);
+        filter.addAction(RenzoVpnService.ACTION_EVENT);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(captureReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(captureReceiver, filter);
+        }
+        captureReceiverRegistered = true;
+        captureRunning = RenzoVpnService.isRunning();
+        updateCaptureButton();
+    }
+
+    @Override protected void onStop() {
+        if (captureReceiverRegistered) {
+            unregisterReceiver(captureReceiver);
+            captureReceiverRegistered = false;
+        }
+        super.onStop();
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == VPN_PERMISSION_REQUEST) {
+            if (resultCode == RESULT_OK) startCaptureService();
+            else Toast.makeText(this, "VPN permission was not granted", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     @Override protected void onDestroy() {
+        if (bootSplash != null) {
+            bootSplash.animate().cancel();
+            bootSplash = null;
+        }
         io.shutdownNow();
         scans.shutdownNow();
         ids.shutdownNow();
@@ -192,21 +269,12 @@ public class MainActivity extends Activity {
         nameBlock.addView(subtitle);
         header.addView(nameBlock, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        LinearLayout status = new LinearLayout(this);
-        status.setGravity(Gravity.CENTER);
-        status.setOrientation(LinearLayout.HORIZONTAL);
-        status.setPadding(dp(9), dp(7), dp(9), dp(7));
-        status.setBackground(surface(0xFF204E59, 30));
-        View dot = new View(this);
-        GradientDrawable dotShape = new GradientDrawable();
-        dotShape.setShape(GradientDrawable.OVAL);
-        dotShape.setColor(EMERALD_SIGNAL);
-        dot.setBackground(dotShape);
-        status.addView(dot, new LinearLayout.LayoutParams(dp(6), dp(6)));
-        TextView statusText = text("RECON READY", 8, TEXT_PRIMARY, Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        statusText.setPadding(dp(6), 0, 0, 0);
-        status.addView(statusText);
-        header.addView(status, new LinearLayout.LayoutParams(-2, -2));
+        captureButton = actionLabel("◉ ENGAGE CAPTURE", CYAN_PLASMA);
+        captureButton.setTextSize(7.5f);
+        captureButton.setPadding(dp(9), dp(9), dp(9), dp(9));
+        captureButton.setOnClickListener(v -> toggleCapture());
+        header.addView(captureButton, new LinearLayout.LayoutParams(-2, -2));
+        updateCaptureButton();
         return header;
     }
 
@@ -334,7 +402,7 @@ public class MainActivity extends Activity {
                 activateTarget(visibleApps.get(position)));
         panel.addView(appGrid, new LinearLayout.LayoutParams(-1, -2));
 
-        TextView method = text("DISCOVERY METHOD  ·  INSTALLED APK DEX SIGNATURES\nNO LIVE TRAFFIC CAPTURE IS ACTIVE IN THIS BUILD", 8.5f, TEXT_SECONDARY, Typeface.MONOSPACE);
+        TextView method = text("DEX SIGNATURES  +  OPTIONAL SYSTEM HTTP PROXY\nPROXY-AWARE APPS ONLY  ·  HTTPS BODY IS NOT DECRYPTED", 8.0f, TEXT_SECONDARY, Typeface.MONOSPACE);
         method.setGravity(Gravity.LEFT);
         method.setLineSpacing(dp(3), 1f);
         LinearLayout.LayoutParams methodParams = new LinearLayout.LayoutParams(-1, -2);
@@ -441,8 +509,11 @@ public class MainActivity extends Activity {
         LinearLayout rowTwo = matrixRow();
         rowTwo.addView(telemetryTile("04 // USER-AGENT", emptyValue(ua), TEXT_SECONDARY),
                 tileParams(true));
-        rowTwo.addView(telemetryTile("05 // CAPTURE MODE", "DEX RECON ONLY\nSTAGE 3 VPN NEXT", AMBER_PENDING),
-                tileParams(false));
+        String captureMode = captureRunning
+                ? "LOCAL PROXY ACTIVE\nHTTP + TLS SNI ONLY"
+                : "PROXY OFFLINE\nHTTPS CONTENT ENCRYPTED";
+        rowTwo.addView(telemetryTile("05 // CAPTURE MODE", captureMode,
+                captureRunning ? EMERALD_SIGNAL : AMBER_PENDING), tileParams(false));
         LinearLayout.LayoutParams rowTwoParams = new LinearLayout.LayoutParams(-1, -2);
         rowTwoParams.topMargin = dp(9);
         inspectorPanel.addView(rowTwo, rowTwoParams);
@@ -600,7 +671,10 @@ public class MainActivity extends Activity {
         if (!found.containsKey(app.pkg)) scan(app);
         renderInspector();
         refreshGrid();
-        if (changed) animateInspectorTransition();
+        if (changed) {
+            animateInspectorTransition();
+            if (captureRunning) startCaptureService();
+        }
     }
 
     private void updateFilterLabels() {
@@ -793,6 +867,56 @@ public class MainActivity extends Activity {
             clipboard.setPrimaryClip(ClipData.newPlainText("RENZO PRIME " + label, value));
             Toast.makeText(this, label + " copied", Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private void toggleCapture() {
+        if (captureRunning || RenzoVpnService.isRunning()) {
+            Intent stop = new Intent(this, RenzoVpnService.class)
+                    .setAction(RenzoVpnService.ACTION_STOP);
+            startService(stop);
+            captureRunning = false;
+            updateCaptureButton();
+            renderInspector();
+            return;
+        }
+        if (active == null) {
+            Toast.makeText(this, "Choose an active target first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent permission = VpnService.prepare(this);
+        if (permission != null) {
+            startActivityForResult(permission, VPN_PERMISSION_REQUEST);
+        } else {
+            startCaptureService();
+        }
+    }
+
+    private void startCaptureService() {
+        if (active == null) {
+            Toast.makeText(this, "Choose an active target first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent start = new Intent(this, RenzoVpnService.class)
+                .setAction(RenzoVpnService.ACTION_START)
+                .putExtra(RenzoVpnService.EXTRA_TARGET_PACKAGE, active);
+        try {
+            startForegroundService(start);
+            if (captureButton != null) captureButton.setText("◌ CONNECTING…");
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not start capture: " + e.getMessage(),
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void updateCaptureButton() {
+        if (captureButton == null) return;
+        GradientDrawable background = new GradientDrawable();
+        background.setCornerRadius(dp(18));
+        background.setColor(captureRunning ? 0x3320D58A : CARD_GLASS);
+        background.setStroke(dp(1), captureRunning ? EMERALD_SIGNAL : CYAN_PLASMA);
+        captureButton.setBackground(background);
+        captureButton.setText(captureRunning ? "● RADAR LIVE" : "◉ ENGAGE CAPTURE");
+        captureButton.setTextColor(captureRunning ? EMERALD_SIGNAL : CYAN_PLASMA);
     }
 
     private final Runnable resetClearButton = () -> {
