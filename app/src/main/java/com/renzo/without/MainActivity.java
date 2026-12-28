@@ -779,8 +779,8 @@ public class MainActivity extends Activity {
         cell.setMinimumHeight(dp(88));
         String signature = found.getOrDefault(app.pkg, "");
         boolean adjustReady = signature.contains("ADJUST") && SdkParser.validGaid(gaid);
-        cell.setBackground(surface(isActive ? CYAN_PLASMA :
-                adjustReady ? EMERALD_SIGNAL : BORDER_SUBTLE, 16));
+        cell.setBackground(surface(adjustReady ? EMERALD_SIGNAL :
+                isActive ? CYAN_PLASMA : BORDER_SUBTLE, 16));
         cell.setLayoutParams(new AbsListView.LayoutParams(-1, dp(88)));
 
         ImageView icon = new ImageView(this);
@@ -1044,6 +1044,7 @@ public class MainActivity extends Activity {
                 .setItems(labels, (dialog, index) -> {
                     store.choose(pkg, options.get(index));
                     renderInspector();
+                    refreshGrid();
                 })
                 .show();
     }
@@ -1087,8 +1088,8 @@ public class MainActivity extends Activity {
                 gaidValue.setText(finalStatus);
                 if (active != null && sdk() == SdkParser.Sdk.ADJUST) {
                     renderInspector();
-                    refreshGrid();
                 }
+                refreshGrid();
             });
         });
     }
