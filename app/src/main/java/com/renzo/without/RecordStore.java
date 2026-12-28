@@ -92,8 +92,7 @@ final class RecordStore implements Records.Backend, CaptureEngine.Listener {
     }
 
     void cacheSdkScan(String packageName, long lastUpdateTime, String result) {
-        if (packageName == null || lastUpdateTime <= 0L || result == null
-                || "UNAVAILABLE".equals(result)) {
+        if (packageName == null || lastUpdateTime <= 0L || result == null) {
             return;
         }
 
@@ -118,7 +117,7 @@ final class RecordStore implements Records.Backend, CaptureEngine.Listener {
     }
 
     private static String normalizeSdkResult(String value) {
-        if ("NOT FOUND".equals(value)) return value;
+        if ("NOT FOUND".equals(value) || "UNAVAILABLE".equals(value)) return value;
 
         LinkedHashSet<String> accepted = new LinkedHashSet<>();
         for (String item : value.split("\\+")) {
