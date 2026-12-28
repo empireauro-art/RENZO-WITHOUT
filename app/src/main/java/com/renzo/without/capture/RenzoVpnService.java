@@ -68,6 +68,9 @@ public final class RenzoVpnService extends VpnService implements CaptureEngine {
             @Override public void onIdentifiers(String packageName, SdkParser.Result result,
                                                 long time) {
                 if (captureStore != null) captureStore.save(packageName, result, time);
+                if (captureStore != null && !result.fields.isEmpty()) {
+                    notifyCaptured(packageName, result.sdk.name());
+                }
                 Intent data = new Intent(ACTION_DATA).setPackage(getPackageName());
                 data.putExtra("package", packageName);
                 data.putExtra("sdk", result.sdk.name());
@@ -82,6 +85,45 @@ public final class RenzoVpnService extends VpnService implements CaptureEngine {
             }
         });
         return START_NOT_STICKY;
+    }
+
+    private void notifyCaptured(String packageName, String sdkName) {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel channel = new NotificationChannel(
+                    "renzo_prime_capture_results",
+                    "RENZO PRIME Capture Results",
+                    NotificationManager.IMPORTANCE_HIGH);
+            channel.setDescription("Alerts when an allowlisted attribution identifier is captured.");
+            channel.enableVibration(true);
+            manager.createNotificationChannel(channel);
+        }
+
+        String appLabel = packageName;
+        try {
+            appLabel = getPackageManager().getApplicationLabel(
+                    getPackageManager().getApplicationInfo(packageName, 0)).toString();
+        } catch (Exception ignored) { }
+
+        Intent open = new Intent(this, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra("target_package", packageName);
+        PendingIntent contentIntent = PendingIntent.getActivity(this,
+                packageName.hashCode(), open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? new Notification.Builder(this, "renzo_prime_capture_results")
+                : new Notification.Builder(this);
+        Notification notification = builder
+                .setSmallIcon(android.R.drawable.presence_online)
+                .setContentTitle("✓ CAPTURED — " + appLabel)
+                .setContentText(sdkName + " identifiers are ready in RENZO PRIME.")
+                .setContentIntent(contentIntent)
+                .setAutoCancel(true)
+                .setPriority(Notification.PRIORITY_HIGH)
+                .build();
+        manager.notify(7400 + Math.abs(packageName.hashCode() % 1000), notification);
     }
 
     private void promoteToForeground() {

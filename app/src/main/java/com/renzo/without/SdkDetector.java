@@ -1,31 +1,53 @@
 package com.renzo.without;
 
 import android.content.pm.ApplicationInfo;
+
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.*;
-import java.util.zip.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
-/** DETECTED means SDK class names exist in the APK, nothing more. */
+/** DEX signature detection for AppsFlyer, Singular and Adjust only. */
 final class SdkDetector {
     private static final String[][] SIGNATURES = {
-            {"APPSFLYER", "Lcom/appsflyer/"}, {"SINGULAR", "Lcom/singular/sdk/"}, {"ADJUST", "Lcom/adjust/sdk/"}};
+            {"APPSFLYER", "Lcom/appsflyer/"},
+            {"SINGULAR", "Lcom/singular/sdk/"},
+            {"ADJUST", "Lcom/adjust/sdk/"}
+    };
 
-    static Set<String> detect(ApplicationInfo info) throws java.io.IOException {
-        List<String> apks = new ArrayList<>();
-        apks.add(info.sourceDir);
-        if (info.splitSourceDirs != null) Collections.addAll(apks, info.splitSourceDirs);
+    private SdkDetector() { }
+
+    static Set<String> detect(ApplicationInfo info) throws IOException {
+        if (info == null || info.sourceDir == null) return Collections.emptySet();
+
+        List<String> apkPaths = new ArrayList<>();
+        apkPaths.add(info.sourceDir);
+        if (info.splitSourceDirs != null) {
+            Collections.addAll(apkPaths, info.splitSourceDirs);
+        }
+
         Set<String> found = new LinkedHashSet<>();
-        byte[] buf = new byte[65536];
-        for (String path : apks) {
+        byte[] buffer = new byte[65_536];
+
+        for (String path : apkPaths) {
+            if (path == null) continue;
             try (ZipFile zip = new ZipFile(path)) {
-                for (ZipEntry e : Collections.list(zip.entries())) {
-                    if (!e.getName().matches("classes\\d*\\.dex")) continue;
-                    try (InputStream in = zip.getInputStream(e)) {
+                for (ZipEntry entry : Collections.list(zip.entries())) {
+                    if (!entry.getName().matches("classes\\d*\\.dex")) continue;
+                    try (InputStream input = zip.getInputStream(entry)) {
                         String tail = "";
-                        for (int n; (n = in.read(buf)) > 0; ) {
-                            String chunk = tail + new String(buf, 0, n, StandardCharsets.ISO_8859_1);
-                            for (String[] s : SIGNATURES) if (chunk.contains(s[1])) found.add(s[0]);
+                        for (int count; (count = input.read(buffer)) > 0; ) {
+                            String chunk = tail + new String(
+                                    buffer, 0, count, StandardCharsets.ISO_8859_1);
+                            for (String[] signature : SIGNATURES) {
+                                if (chunk.contains(signature[1])) found.add(signature[0]);
+                            }
                             tail = chunk.substring(Math.max(0, chunk.length() - 32));
                         }
                     }
@@ -33,5 +55,22 @@ final class SdkDetector {
             }
         }
         return found;
+    }
+
+    /**
+     * Loads a versioned cached result unless a user-requested full refresh is in progress.
+     * UNAVAILABLE results are never cached, allowing a later retry.
+     */
+    static String detectCached(ApplicationInfo info, String packageName, long lastUpdateTime,
+                               RecordStore store, boolean forceRefresh) throws IOException {
+        if (!forceRefresh && store != null) {
+            String cached = store.cachedSdkScan(packageName, lastUpdateTime);
+            if (cached != null) return cached;
+        }
+
+        Set<String> detected = detect(info);
+        String result = detected.isEmpty() ? "NOT FOUND" : String.join("+", detected);
+        if (store != null) store.cacheSdkScan(packageName, lastUpdateTime, result);
+        return result;
     }
 }

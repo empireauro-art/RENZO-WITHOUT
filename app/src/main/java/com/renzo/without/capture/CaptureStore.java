@@ -6,8 +6,11 @@ import android.content.SharedPreferences;
 import com.renzo.without.parser.Records;
 import com.renzo.without.parser.SdkParser;
 
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Capture-side adapter for the same SharedPreferences schema used by RecordStore.
@@ -37,6 +40,24 @@ final class CaptureStore {
     }
 
     void save(String packageName, SdkParser.Result result, long timeMillis) {
-        records.save(packageName, result, timeMillis);
+        if (packageName == null || result == null || result.fields.isEmpty()) return;
+
+        Set<String> allowed;
+        switch (result.sdk) {
+            case APPSFLYER:
+                allowed = new HashSet<>(Arrays.asList("gaid", "af_id", "aid", "ua"));
+                break;
+            case SINGULAR:
+                allowed = new HashSet<>(Arrays.asList("gaid", "sdid"));
+                break;
+            case ADJUST:
+                allowed = new HashSet<>(Arrays.asList("gaid"));
+                break;
+            default:
+                return;
+        }
+
+        result.fields.keySet().retainAll(allowed);
+        if (!result.fields.isEmpty()) records.save(packageName, result, timeMillis);
     }
 }

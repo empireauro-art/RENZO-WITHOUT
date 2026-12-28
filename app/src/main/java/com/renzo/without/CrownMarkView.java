@@ -33,7 +33,7 @@ public final class CrownMarkView extends View {
         core.setStyle(Paint.Style.FILL);
         node.setStyle(Paint.Style.FILL);
         setContentDescription("RENZO PRIME orbital telemetry emblem");
-        setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        setLayerType(View.LAYER_TYPE_HARDWARE, null);
     }
 
     @Override protected void onAttachedToWindow() {

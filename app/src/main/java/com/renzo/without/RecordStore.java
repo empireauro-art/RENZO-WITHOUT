@@ -2,34 +2,117 @@ package com.renzo.without;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+
 import com.renzo.without.capture.CaptureEngine;
 import com.renzo.without.parser.*;
+
 import java.util.*;
 
-/** SharedPreferences backend. As a capture listener it is the only writer of identifiers. */
 final class RecordStore implements Records.Backend, CaptureEngine.Listener {
+    private static final String DEX_CACHE_PREFIX = "dex_sdk/";
+    private static final Set<String> ALLOWED_SDKS =
+            new HashSet<>(Arrays.asList("APPSFLYER", "SINGULAR", "ADJUST"));
+
     private final SharedPreferences p;
     final Records records = new Records(this);
-    RecordStore(Context c) { p = c.getSharedPreferences("records", Context.MODE_PRIVATE); }
 
-    public String get(String key) { return p.getString(key, null); }
-    public void write(Map<String, String> put, Collection<String> remove) {
-        SharedPreferences.Editor e = p.edit();
-        for (String k : remove) e.remove(k);
-        for (Map.Entry<String, String> x : put.entrySet()) e.putString(x.getKey(), x.getValue());
-        e.apply();
+    RecordStore(Context context) {
+        p = context.getSharedPreferences("records", Context.MODE_PRIVATE);
     }
-    public void onIdentifiers(String pkg, SdkParser.Result r, long time) { records.save(pkg, r, time); }
-    public void onConnection(String pkg, String host, String protocol, long time) { }
-    public void onError(String message) { }
 
-    Set<String> selected() { return new HashSet<>(p.getStringSet("selected", new HashSet<>())); }
-    void setSelected(Set<String> s) { p.edit().putStringSet("selected", new HashSet<>(s)).apply(); }
-    String active() { return get("active"); }
-    void setActive(String pkg) { p.edit().putString("active", pkg).apply(); }
-    SdkParser.Sdk choice(String pkg) {
-        String v = get("choice/" + pkg);
-        return v == null ? null : SdkParser.Sdk.valueOf(v);
+    @Override public String get(String key) {
+        return p.getString(key, null);
     }
-    void choose(String pkg, SdkParser.Sdk s) { p.edit().putString("choice/" + pkg, s.name()).apply(); }
+
+    @Override public void write(Map<String, String> put, Collection<String> remove) {
+        SharedPreferences.Editor editor = p.edit();
+        for (String key : remove) editor.remove(key);
+        for (Map.Entry<String, String> entry : put.entrySet()) {
+            editor.putString(entry.getKey(), entry.getValue());
+        }
+        editor.apply();
+    }
+
+    @Override public void onIdentifiers(String packageName, SdkParser.Result result, long time) {
+        records.save(packageName, result, time);
+    }
+
+    @Override public void onConnection(String packageName, String host, String protocol, long time) { }
+
+    @Override public void onError(String message) { }
+
+    Set<String> selected() {
+        return new HashSet<>(p.getStringSet("selected", new HashSet<>()));
+    }
+
+    void setSelected(Set<String> values) {
+        p.edit().putStringSet("selected", new HashSet<>(values)).apply();
+    }
+
+    String active() {
+        return get("active");
+    }
+
+    void setActive(String packageName) {
+        p.edit().putString("active", packageName).apply();
+    }
+
+    SdkParser.Sdk choice(String packageName) {
+        String value = get("choice/" + packageName);
+        if (value == null) return null;
+        try {
+            return SdkParser.Sdk.valueOf(value);
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+
+    void choose(String packageName, SdkParser.Sdk sdk) {
+        if (packageName != null && sdk != null && sdk != SdkParser.Sdk.UNKNOWN) {
+            p.edit().putString("choice/" + packageName, sdk.name()).apply();
+        }
+    }
+
+    String cachedSdkScan(String packageName, long lastUpdateTime) {
+        if (packageName == null || lastUpdateTime <= 0L) return null;
+        return p.getString(scanKey(packageName, lastUpdateTime), null);
+    }
+
+    void cacheSdkScan(String packageName, long lastUpdateTime, String result) {
+        if (packageName == null || lastUpdateTime <= 0L || result == null
+                || "UNAVAILABLE".equals(result)) {
+            return;
+        }
+
+        String normalized = normalizeSdkResult(result);
+        if (normalized == null) return;
+
+        String currentKey = scanKey(packageName, lastUpdateTime);
+        String packagePrefix = DEX_CACHE_PREFIX + packageName + ":";
+        SharedPreferences.Editor editor = p.edit();
+
+        // Keep one version per installed package. An app update invalidates its old DEX result.
+        for (String key : p.getAll().keySet()) {
+            if (key.startsWith(packagePrefix) && !key.equals(currentKey)) {
+                editor.remove(key);
+            }
+        }
+        editor.putString(currentKey, normalized).apply();
+    }
+
+    private static String scanKey(String packageName, long lastUpdateTime) {
+        return DEX_CACHE_PREFIX + packageName + ":" + lastUpdateTime;
+    }
+
+    private static String normalizeSdkResult(String value) {
+        if ("NOT FOUND".equals(value)) return value;
+
+        LinkedHashSet<String> accepted = new LinkedHashSet<>();
+        for (String item : value.split("\\+")) {
+            String sdk = item.trim().toUpperCase(Locale.ROOT);
+            if (ALLOWED_SDKS.contains(sdk)) accepted.add(sdk);
+        }
+        if (accepted.isEmpty()) return null;
+        return String.join("+", accepted);
+    }
 }
