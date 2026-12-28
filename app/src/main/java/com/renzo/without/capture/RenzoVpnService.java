@@ -69,8 +69,9 @@ public final class RenzoVpnService extends VpnService implements CaptureEngine {
 
             @Override public void onIdentifiers(String packageName, SdkParser.Result result,
                                                 long time) {
-                boolean complete = result.fullExport() != null;
                 if (captureStore != null) captureStore.save(packageName, result, time);
+                boolean complete = captureStore != null
+                        && captureStore.isComplete(packageName, result.sdk);
                 if (complete) notifyCapturedOnce(packageName, result.sdk.name());
                 Intent data = new Intent(ACTION_DATA).setPackage(getPackageName());
                 data.putExtra("package", packageName);

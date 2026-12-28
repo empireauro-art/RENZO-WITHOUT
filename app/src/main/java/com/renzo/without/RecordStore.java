@@ -18,6 +18,19 @@ final class RecordStore implements Records.Backend, CaptureEngine.Listener {
 
     RecordStore(Context context) {
         p = context.getSharedPreferences("records", Context.MODE_PRIVATE);
+        removeLegacyNonAllowlistedSingularFields();
+    }
+
+    private void removeLegacyNonAllowlistedSingularFields() {
+        SharedPreferences.Editor editor = p.edit();
+        boolean changed = false;
+        for (String key : p.getAll().keySet()) {
+            if (key.endsWith("/SINGULAR/install_id")) {
+                editor.remove(key);
+                changed = true;
+            }
+        }
+        if (changed) editor.apply();
     }
 
     @Override public String get(String key) {

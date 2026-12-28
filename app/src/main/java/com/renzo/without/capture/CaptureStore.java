@@ -39,6 +39,11 @@ final class CaptureStore {
         });
     }
 
+    boolean isComplete(String packageName, SdkParser.Sdk sdk) {
+        return packageName != null && sdk != null && sdk != SdkParser.Sdk.UNKNOWN
+                && records.export(packageName, sdk) != null;
+    }
+
     void save(String packageName, SdkParser.Result result, long timeMillis) {
         if (packageName == null || result == null || result.fields.isEmpty()) return;
 
