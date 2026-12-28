@@ -37,6 +37,7 @@ public final class RenzoVpnService extends VpnService implements CaptureEngine {
     private CaptureEngine.Listener listener;
     private CaptureStore captureStore;
     private SdkParser parser;
+    private volatile String lastNotifiedKey;
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
@@ -68,13 +69,13 @@ public final class RenzoVpnService extends VpnService implements CaptureEngine {
 
             @Override public void onIdentifiers(String packageName, SdkParser.Result result,
                                                 long time) {
+                boolean complete = result.fullExport() != null;
                 if (captureStore != null) captureStore.save(packageName, result, time);
-                if (captureStore != null && !result.fields.isEmpty()) {
-                    notifyCaptured(packageName, result.sdk.name());
-                }
+                if (complete) notifyCapturedOnce(packageName, result.sdk.name());
                 Intent data = new Intent(ACTION_DATA).setPackage(getPackageName());
                 data.putExtra("package", packageName);
                 data.putExtra("sdk", result.sdk.name());
+                data.putExtra("complete", complete);
                 sendBroadcast(data);
             }
 
@@ -88,7 +89,10 @@ public final class RenzoVpnService extends VpnService implements CaptureEngine {
         return START_NOT_STICKY;
     }
 
-    private void notifyCaptured(String packageName, String sdkName) {
+    private synchronized void notifyCapturedOnce(String packageName, String sdkName) {
+        String key = packageName + ":" + sdkName;
+        if (key.equals(lastNotifiedKey)) return;
+        lastNotifiedKey = key;
         NotificationManager manager = getSystemService(NotificationManager.class);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
@@ -183,13 +187,15 @@ public final class RenzoVpnService extends VpnService implements CaptureEngine {
         stopEngineResources();
         this.targetPackage = packageName;
         this.listener = captureListener;
+        this.lastNotifiedKey = null;
         this.captureStore = new CaptureStore(this);
         this.parser = new SdkParser(SdkParser.defaultRules());
 
         try {
             proxy = new LocalProxyBridge(this, packageName, new LocalProxyBridge.Events() {
                 @Override public void onConnection(String host, String protocol) {
-                    if (listener != null) {
+                    if (listener != null && parser != null && host != null
+                            && parser.match(host) != SdkParser.Sdk.UNKNOWN) {
                         listener.onConnection(targetPackage, host, protocol, System.currentTimeMillis());
                     }
                 }

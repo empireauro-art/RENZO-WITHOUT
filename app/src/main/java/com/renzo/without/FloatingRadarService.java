@@ -52,7 +52,8 @@ public final class FloatingRadarService extends Service {
             if (RenzoVpnService.ACTION_DATA.equals(action)) {
                 String pkg = intent.getStringExtra("package");
                 String receivedSdk = intent.getStringExtra("sdk");
-                if (targetPackage != null && targetPackage.equals(pkg)
+                boolean complete = intent.getBooleanExtra("complete", false);
+                if (complete && targetPackage != null && targetPackage.equals(pkg)
                         && (sdkName == null || sdkName.equals(receivedSdk))) {
                     setStatus("✓ CAPTURED");
                     if (bubble != null) {
