@@ -605,6 +605,7 @@ public class MainActivity extends Activity {
         rowTwo.addView(telemetryTile(detailLabel, detailValue, TEXT_SECONDARY), tileParams(true));
         String captureStatus;
         if (selectedSdk == SdkParser.Sdk.ADJUST) captureStatus = "NOT REQUIRED";
+        else if (!isEmpty(export())) captureStatus = "IDENTIFIERS SAVED ✓";
         else if (captureRunning && app.pkg.equals(captureTarget)) captureStatus = "RADAR LIVE";
         else if (captureRunning) captureStatus = "RADAR ON ANOTHER APP";
         else captureStatus = "RADAR OFF";
@@ -668,6 +669,16 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams requirementParams = new LinearLayout.LayoutParams(-1, -2);
         requirementParams.topMargin = dp(11);
         inspectorPanel.addView(requirements, requirementParams);
+
+        if (!isEmpty(export())) {
+            TextView saved = text("IDENTIFIERS SAVED ✓  ·  READY TO COPY",
+                    8.5f, EMERALD_SIGNAL, Typeface.MONOSPACE);
+            saved.setGravity(Gravity.LEFT);
+            LinearLayout.LayoutParams savedParams = new LinearLayout.LayoutParams(-1, -2);
+            savedParams.topMargin = dp(10);
+            inspectorPanel.addView(saved, savedParams);
+            return;
+        }
 
         boolean radarForThisApp = captureRunning && app.pkg.equals(captureTarget);
         TextView action = dockButton(radarForThisApp ? "OPEN GAME & CAPTURE"
