@@ -101,14 +101,18 @@ public class MainActivity extends Activity {
     private TextView gaidValue;
     private TextView gaidCopy;
     private TextView scanStatus;
-    private TextView clearButton;
-    private TextView captureButton;
+    private TextView returnToAppsButton;
     private TextView filterAll;
     private TextView filterDetected;
     private EditText searchInput;
     private LinearLayout inspectorPanel;
+    private ScrollView mainScroll;
+    private View inspectorSectionView;
+    private View radarSectionView;
     private GridView appGrid;
     private BaseAdapter adapter;
+    private int lastGridScrollY;
+    private String captureTarget;
     private boolean detectedOnly;
     private boolean captureRunning;
     private String lastObservedHost;
@@ -126,7 +130,7 @@ public class MainActivity extends Activity {
             if (RenzoVpnService.ACTION_STATUS.equals(action)) {
                 captureRunning = intent.getBooleanExtra("running", false);
                 String message = intent.getStringExtra("message");
-                updateCaptureButton();
+                captureTarget = captureRunning ? intent.getStringExtra("package") : null;
                 renderInspector();
                 if (!captureRunning && message != null
                         && message.toLowerCase(java.util.Locale.ROOT).contains("failed")) {
@@ -181,6 +185,7 @@ public class MainActivity extends Activity {
         shell.addView(header, new LinearLayout.LayoutParams(-1, dp(72)));
 
         ScrollView scroll = new ScrollView(this);
+        mainScroll = scroll;
         scroll.setFillViewport(false);
         scroll.setClipToPadding(false);
         scroll.setVerticalScrollBarEnabled(false);
@@ -192,10 +197,10 @@ public class MainActivity extends Activity {
 
         View gaidSection = buildGaidSection();
         content.addView(gaidSection, sectionParams());
-        View inspectorSection = buildInspectorSection();
-        content.addView(inspectorSection, sectionParams());
-        View radarSection = buildRadarSection();
-        content.addView(radarSection, sectionParams());
+        inspectorSectionView = buildInspectorSection();
+        content.addView(inspectorSectionView, sectionParams());
+        radarSectionView = buildRadarSection();
+        content.addView(radarSectionView, sectionParams());
 
         shell.addView(buildBottomDock(), new LinearLayout.LayoutParams(-1, dp(62)));
         setContentView(stage);
@@ -223,7 +228,8 @@ public class MainActivity extends Activity {
         }
         captureReceiverRegistered = true;
         captureRunning = RenzoVpnService.isRunning();
-        updateCaptureButton();
+        captureTarget = captureRunning ? RenzoVpnService.runningPackage() : null;
+        renderInspector();
     }
 
     @Override protected void onStop() {
@@ -277,22 +283,17 @@ public class MainActivity extends Activity {
         LinearLayout nameBlock = new LinearLayout(this);
         nameBlock.setOrientation(LinearLayout.VERTICAL);
         nameBlock.setPadding(dp(10), 0, 0, 0);
-        TextView title = text("RENZO PRIME", 19, TEXT_PRIMARY, Typeface.create("sans-serif-black", Typeface.NORMAL));
+        TextView title = text("RENZO PRIME", 19, TEXT_PRIMARY,
+                Typeface.create("sans-serif-black", Typeface.NORMAL));
         title.setLetterSpacing(0.08f);
         title.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
         nameBlock.addView(title);
-        TextView subtitle = text("WITHOUT ROOT  //  SIGNAL INTELLIGENCE", 8.0f, 0xFF7DF9FF, Typeface.MONOSPACE);
+        TextView subtitle = text("WITHOUT ROOT  //  @RenzoAura", 8.0f, 0xFF7DF9FF,
+                Typeface.MONOSPACE);
         subtitle.setLetterSpacing(0.08f);
         subtitle.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
         nameBlock.addView(subtitle);
         header.addView(nameBlock, new LinearLayout.LayoutParams(0, -2, 1f));
-
-        captureButton = actionLabel("◉ ENGAGE CAPTURE", CYAN_PLASMA);
-        captureButton.setTextSize(7.5f);
-        captureButton.setPadding(dp(9), dp(9), dp(9), dp(9));
-        captureButton.setOnClickListener(v -> toggleCapture());
-        header.addView(captureButton, new LinearLayout.LayoutParams(-2, -2));
-        updateCaptureButton();
         return header;
     }
 
@@ -339,6 +340,17 @@ public class MainActivity extends Activity {
         inspectorPanel.setOrientation(LinearLayout.VERTICAL);
         inspectorPanel.setPadding(dp(14), dp(14), dp(14), dp(14));
         inspectorPanel.setBackground(surface(BORDER_SUBTLE, 20));
+
+        returnToAppsButton = dockButton("↓  GO TO APP LIST", CYAN_PLASMA);
+        returnToAppsButton.setVisibility(View.GONE);
+        returnToAppsButton.setOnClickListener(v -> {
+            returnToAppsButton.removeCallbacks(hideReturnToApps);
+            returnToAppsButton.setVisibility(View.GONE);
+            if (mainScroll != null) mainScroll.smoothScrollTo(0, lastGridScrollY);
+        });
+        LinearLayout.LayoutParams returnParams = new LinearLayout.LayoutParams(-1, dp(38));
+        returnParams.bottomMargin = dp(10);
+        section.addView(returnToAppsButton, returnParams);
         section.addView(inspectorPanel);
         return section;
     }
@@ -436,26 +448,7 @@ public class MainActivity extends Activity {
 
         TextView scanButton = dockButton("⟳  SCAN / REFRESH APPS", CYAN_PLASMA);
         scanButton.setOnClickListener(v -> loadApps(true));
-        dock.addView(scanButton, new LinearLayout.LayoutParams(0, dp(50), 1f));
-
-        clearButton = dockButton("✕  CLEAR CAPTURED", 0xFFFF6B78);
-        clearButton.setOnClickListener(v -> {
-            if (active == null) {
-                Toast.makeText(this, "Choose a target first", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            store.records.clear(active);
-            renderInspector();
-            refreshGrid();
-            clearButton.setText("CLEARED TARGET ✓");
-            clearButton.setTextColor(EMERALD_SIGNAL);
-            clearButton.removeCallbacks(resetClearButton);
-            clearButton.postDelayed(resetClearButton, 1400L);
-            Toast.makeText(this, "Captured records cleared for active target", Toast.LENGTH_SHORT).show();
-        });
-        LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(0, dp(50), 1f);
-        clearParams.leftMargin = dp(10);
-        dock.addView(clearButton, clearParams);
+        dock.addView(scanButton, new LinearLayout.LayoutParams(-1, dp(50)));
         return dock;
     }
 
@@ -463,21 +456,42 @@ public class MainActivity extends Activity {
         if (inspectorPanel == null) return;
         inspectorPanel.removeAllViews();
         App app = findApp(active);
-        if (active == null || app == null) {
-            TextView emptyTitle = text("NO TARGET LOCKED", 14, TEXT_PRIMARY, Typeface.create("sans-serif-black", Typeface.NORMAL));
+        if (app == null) {
+            TextView emptyTitle = text("NOT SELECTED", 14, TEXT_PRIMARY,
+                    Typeface.create("sans-serif-black", Typeface.NORMAL));
             emptyTitle.setGravity(Gravity.LEFT);
             inspectorPanel.addView(emptyTitle);
-            TextView prompt = text("Tap any application below to make it the single active target and inspect its SDK signatures.", 11, TEXT_SECONDARY, Typeface.create("sans-serif", Typeface.NORMAL));
+
+            TextView prompt = text("SELECT A GAME TO LOAD ITS SAVED ATTRIBUTION DATA",
+                    9, TEXT_SECONDARY, Typeface.MONOSPACE);
             prompt.setGravity(Gravity.LEFT);
-            prompt.setLineSpacing(dp(4), 1f);
             LinearLayout.LayoutParams promptParams = new LinearLayout.LayoutParams(-1, -2);
-            promptParams.topMargin = dp(7);
+            promptParams.topMargin = dp(5);
             inspectorPanel.addView(prompt, promptParams);
-            TextView hint = text("WAITING FOR FIRST TARGET  /  SELECT AN APP BELOW", 8, CYAN_PLASMA, Typeface.MONOSPACE);
-            hint.setGravity(Gravity.LEFT);
-            LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(-1, -2);
-            hintParams.topMargin = dp(14);
-            inspectorPanel.addView(hint, hintParams);
+
+            LinearLayout rowOne = matrixRow();
+            rowOne.addView(telemetryTile("02 // PRIMARY IDENTIFIER", "NOT SELECTED",
+                    TEXT_SECONDARY), tileParams(true));
+            rowOne.addView(telemetryTile("03 // SDK TYPE", "NOT SELECTED",
+                    TEXT_SECONDARY), tileParams(false));
+            LinearLayout.LayoutParams rowOneParams = new LinearLayout.LayoutParams(-1, -2);
+            rowOneParams.topMargin = dp(14);
+            inspectorPanel.addView(rowOne, rowOneParams);
+
+            LinearLayout rowTwo = matrixRow();
+            rowTwo.addView(telemetryTile("04 // SECONDARY IDS", "NOT SELECTED",
+                    TEXT_SECONDARY), tileParams(true));
+            rowTwo.addView(telemetryTile("05 // CAPTURE STATUS", "SELECT A GAME FIRST",
+                    TEXT_SECONDARY), tileParams(false));
+            LinearLayout.LayoutParams rowTwoParams = new LinearLayout.LayoutParams(-1, -2);
+            rowTwoParams.topMargin = dp(9);
+            inspectorPanel.addView(rowTwo, rowTwoParams);
+
+            TextView exportButton = dockButton("↑  COPY FULL EXPORT", TEXT_SECONDARY);
+            exportButton.setEnabled(false);
+            LinearLayout.LayoutParams exportParams = new LinearLayout.LayoutParams(-1, dp(44));
+            exportParams.topMargin = dp(12);
+            inspectorPanel.addView(exportButton, exportParams);
             return;
         }
 
@@ -490,7 +504,8 @@ public class MainActivity extends Activity {
         LinearLayout names = new LinearLayout(this);
         names.setOrientation(LinearLayout.VERTICAL);
         names.setPadding(dp(10), 0, dp(6), 0);
-        TextView appName = text(app.label, 14, TEXT_PRIMARY, Typeface.create("sans-serif-bold", Typeface.NORMAL));
+        TextView appName = text(app.label, 14, TEXT_PRIMARY,
+                Typeface.create("sans-serif-bold", Typeface.NORMAL));
         appName.setGravity(Gravity.LEFT);
         appName.setSingleLine(true);
         appName.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -505,13 +520,12 @@ public class MainActivity extends Activity {
         List<SdkParser.Sdk> sdkList = candidates();
         SdkParser.Sdk selectedSdk = sdk();
         int selectedSdkColor = selectedSdk == null ? TEXT_SECONDARY : sdkColor(selectedSdk.name());
-        String sdkLabel = sdkList.size() > 1 ? "SWITCH SDK ▾" :
-                (selectedSdk == null ? "NO SDK" :
-                        selectedSdk == SdkParser.Sdk.ADJUST && SdkParser.validGaid(gaid)
-                                ? "ADJUST ✓ GAID READY" : selectedSdk.name());
-        TextView sdkButton = actionLabel(sdkLabel, selectedSdkColor);
-        if (sdkList.size() > 1) sdkButton.setOnClickListener(v -> chooseSdk());
-        targetHeader.addView(sdkButton, new LinearLayout.LayoutParams(-2, dp(36)));
+        String sdkLabel = selectedSdk == null ? "SCANNING SDK" :
+                selectedSdk == SdkParser.Sdk.ADJUST && SdkParser.validGaid(gaid)
+                        ? "ADJUST  ✓ GAID READY" : selectedSdk.name();
+        TextView sdkBadge = actionLabel(sdkLabel, selectedSdkColor);
+        sdkBadge.setTextSize(8f);
+        targetHeader.addView(sdkBadge, new LinearLayout.LayoutParams(-2, dp(36)));
         inspectorPanel.addView(targetHeader);
 
         if (!sdkList.isEmpty()) {
@@ -526,36 +540,77 @@ public class MainActivity extends Activity {
                 detectedBadges.addView(sdkChip(badge, sdkColor(detectedSdk.name())));
             }
             inspectorPanel.addView(detectedBadges, badgeParams);
+            if (sdkList.size() > 1) {
+                List<String> secondary = new ArrayList<>();
+                for (SdkParser.Sdk detectedSdk : sdkList) {
+                    if (detectedSdk != selectedSdk) secondary.add(detectedSdk.name());
+                }
+                TextView secondaryInfo = text("SECONDARY SDK IDS ALSO PRESENT  ·  "
+                        + String.join(" / ", secondary), 7.5f, TEXT_SECONDARY, Typeface.MONOSPACE);
+                secondaryInfo.setGravity(Gravity.LEFT);
+                LinearLayout.LayoutParams secondaryParams = new LinearLayout.LayoutParams(-1, -2);
+                secondaryParams.topMargin = dp(7);
+                inspectorPanel.addView(secondaryInfo, secondaryParams);
+            }
         }
 
-        String idLabel = sdk() == SdkParser.Sdk.ADJUST
-                ? (SdkParser.validGaid(gaid) ? "02 // GAID READY" : "02 // GAID")
-                : "02 // " + (sdk() == null ? "SDK" : sdk().name()) + " ID";
         String primary = primaryId();
-        String aid = sdk() == SdkParser.Sdk.ADJUST ? "NOT REQUIRED FOR ADJUST"
-                : sdk() == null ? null : store.records.get(active, sdk(), "aid");
-        String ua = sdk() == SdkParser.Sdk.ADJUST ? "NOT REQUIRED FOR ADJUST"
-                : sdk() == null ? null : store.records.get(active, sdk(), "ua");
+        String primaryLabel;
+        String secondaryLabel;
+        String secondaryValue;
+        String detailLabel;
+        String detailValue;
+
+        if (selectedSdk == SdkParser.Sdk.APPSFLYER) {
+            primaryLabel = "02 // APPSFLYER AF_ID";
+            secondaryLabel = "03 // ANDROID ID (AID)";
+            secondaryValue = emptyValue(store.records.get(active, selectedSdk, "aid"));
+            detailLabel = "04 // USER-AGENT";
+            detailValue = emptyValue(store.records.get(active, selectedSdk, "ua"));
+        } else if (selectedSdk == SdkParser.Sdk.SINGULAR) {
+            primaryLabel = "02 // SINGULAR SDID";
+            secondaryLabel = "03 // GAID";
+            String savedGaid = store.records.get(active, selectedSdk, "gaid");
+            secondaryValue = emptyValue(savedGaid == null ? gaid : savedGaid);
+            detailLabel = "04 // CAPTURE STATUS";
+            detailValue = store.records.export(active, selectedSdk) == null
+                    ? "WAITING FOR SDID + GAID" : "IDENTIFIERS SAVED";
+        } else if (selectedSdk == SdkParser.Sdk.ADJUST) {
+            primaryLabel = "02 // ADJUST GAID";
+            secondaryLabel = "03 // SOURCE";
+            secondaryValue = SdkParser.validGaid(gaid) ? "DEVICE AD ID" : "WAITING FOR GAID";
+            detailLabel = "04 // CAPTURE STATUS";
+            detailValue = SdkParser.validGaid(gaid) ? "READY · VPN NOT REQUIRED" : "NOT AVAILABLE";
+        } else {
+            primaryLabel = "02 // ATTRIBUTION ID";
+            secondaryLabel = "03 // SDK TYPE";
+            secondaryValue = "NO SUPPORTED SDK";
+            detailLabel = "04 // SCAN STATUS";
+            detailValue = scanning.contains(app.pkg) ? "SCANNING DEX…" : "NO SDK DETECTED";
+        }
 
         LinearLayout rowOne = matrixRow();
-        int primaryAccent = sdk() == SdkParser.Sdk.ADJUST && SdkParser.validGaid(gaid)
+        int primaryAccent = selectedSdk == SdkParser.Sdk.ADJUST && SdkParser.validGaid(gaid)
                 ? EMERALD_SIGNAL : selectedSdkColor;
-        rowOne.addView(telemetryTile(idLabel, primary == null ? "AWAITING CAPTURE" : primary,
+        rowOne.addView(telemetryTile(primaryLabel, primary == null
+                ? (selectedSdk == null ? "NOT AVAILABLE" : "AWAITING CAPTURE") : primary,
                 primaryAccent), tileParams(true));
-        rowOne.addView(telemetryTile("03 // ANDROID ID (AID)", emptyValue(aid), TEXT_SECONDARY),
+        rowOne.addView(telemetryTile(secondaryLabel, secondaryValue, TEXT_SECONDARY),
                 tileParams(false));
-        LinearLayout.LayoutParams matrixParams = new LinearLayout.LayoutParams(-1, -2);
-        matrixParams.topMargin = dp(14);
-        inspectorPanel.addView(rowOne, matrixParams);
+        LinearLayout.LayoutParams rowOneParams = new LinearLayout.LayoutParams(-1, -2);
+        rowOneParams.topMargin = dp(14);
+        inspectorPanel.addView(rowOne, rowOneParams);
 
         LinearLayout rowTwo = matrixRow();
-        rowTwo.addView(telemetryTile("04 // USER-AGENT", emptyValue(ua), TEXT_SECONDARY),
-                tileParams(true));
-        String captureMode = captureRunning
-                ? "LOCAL PROXY ACTIVE\nHTTP + TLS SNI ONLY"
-                : "PROXY OFFLINE\nHTTPS CONTENT ENCRYPTED";
-        rowTwo.addView(telemetryTile("05 // CAPTURE MODE", captureMode,
-                captureRunning ? EMERALD_SIGNAL : AMBER_PENDING), tileParams(false));
+        rowTwo.addView(telemetryTile(detailLabel, detailValue, TEXT_SECONDARY), tileParams(true));
+        String captureStatus;
+        if (selectedSdk == SdkParser.Sdk.ADJUST) captureStatus = "NOT REQUIRED";
+        else if (captureRunning && app.pkg.equals(captureTarget)) captureStatus = "RADAR LIVE";
+        else if (captureRunning) captureStatus = "RADAR ON ANOTHER APP";
+        else captureStatus = "RADAR OFF";
+        rowTwo.addView(telemetryTile("05 // CAPTURE STATUS", captureStatus,
+                captureStatus.equals("RADAR LIVE") || captureStatus.equals("NOT REQUIRED")
+                        ? EMERALD_SIGNAL : AMBER_PENDING), tileParams(false));
         LinearLayout.LayoutParams rowTwoParams = new LinearLayout.LayoutParams(-1, -2);
         rowTwoParams.topMargin = dp(9);
         inspectorPanel.addView(rowTwo, rowTwoParams);
@@ -564,33 +619,25 @@ public class MainActivity extends Activity {
         actions.setOrientation(LinearLayout.HORIZONTAL);
         TextView exportButton = dockButton("↑  COPY FULL EXPORT",
                 export() == null ? TEXT_SECONDARY : EMERALD_SIGNAL);
-        exportButton.setOnClickListener(v -> {
-            if (needsChoice()) {
-                chooseSdk();
-                return;
-            }
-            copy(export(), "FULL EXPORT");
-        });
+        exportButton.setOnClickListener(v -> copy(export(), "FULL EXPORT"));
         actions.addView(exportButton, new LinearLayout.LayoutParams(0, dp(44), 1f));
 
         TextView copyId = actionLabel("COPY ID", CYAN_PLASMA);
-        copyId.setOnClickListener(v -> {
-            if (needsChoice()) chooseSdk();
-            else copy(primaryId(), "ID");
-        });
+        copyId.setOnClickListener(v -> copy(primaryId(), "ID"));
         LinearLayout.LayoutParams copyIdParams = new LinearLayout.LayoutParams(-2, dp(42));
         copyIdParams.leftMargin = dp(8);
         actions.addView(copyId, copyIdParams);
         LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(-1, -2);
         actionParams.topMargin = dp(12);
         inspectorPanel.addView(actions, actionParams);
+
         addGuidedCaptureControls(app, selectedSdk);
     }
 
     private void addGuidedCaptureControls(App app, SdkParser.Sdk selectedSdk) {
         if (selectedSdk == SdkParser.Sdk.ADJUST) {
             TextView ready = text(SdkParser.validGaid(gaid)
-                    ? "ADJUST  ·  DEVICE GAID READY  ·  VPN NOT REQUIRED"
+                    ? "ADJUST  ·  DEVICE GAID READY  ·  NO VPN NEEDED"
                     : "ADJUST  ·  WAITING FOR DEVICE GAID", 8.5f,
                     SdkParser.validGaid(gaid) ? EMERALD_SIGNAL : AMBER_PENDING,
                     Typeface.MONOSPACE);
@@ -603,7 +650,8 @@ public class MainActivity extends Activity {
 
         if (selectedSdk != SdkParser.Sdk.APPSFLYER
                 && selectedSdk != SdkParser.Sdk.SINGULAR) {
-            TextView info = text("SELECT AN APPSFLYER, SINGULAR OR ADJUST TARGET TO CONTINUE",
+            TextView info = text(scanning.contains(app.pkg)
+                    ? "IDENTIFYING ATTRIBUTION SDK…" : "NO SUPPORTED SDK SIGNATURE FOUND",
                     8, TEXT_SECONDARY, Typeface.MONOSPACE);
             info.setGravity(Gravity.LEFT);
             LinearLayout.LayoutParams infoParams = new LinearLayout.LayoutParams(-1, -2);
@@ -613,69 +661,34 @@ public class MainActivity extends Activity {
         }
 
         String required = selectedSdk == SdkParser.Sdk.APPSFLYER
-                ? "NEEDED  ·  AF_ID + AID + USER-AGENT + GAID"
-                : "NEEDED  ·  SDID + GAID";
+                ? "APPSFLYER  ·  AF_ID + AID + UA + GAID"
+                : "SINGULAR  ·  SDID + GAID";
         TextView requirements = text(required, 8, TEXT_SECONDARY, Typeface.MONOSPACE);
         requirements.setGravity(Gravity.LEFT);
         LinearLayout.LayoutParams requirementParams = new LinearLayout.LayoutParams(-1, -2);
         requirementParams.topMargin = dp(11);
         inspectorPanel.addView(requirements, requirementParams);
 
-        boolean caPresent = RenzoCaManager.isRenzoCaTrusted();
-        TextView caStatus = actionLabel(caPresent
-                ? "USER CA PRESENT  ·  APP TRUST NOT GUARANTEED"
-                : "CA NOT CONFIGURED  ·  HTTPS PAYLOAD ENCRYPTED",
-                caPresent ? AMBER_PENDING : TEXT_SECONDARY);
-        caStatus.setTextSize(7.5f);
-        caStatus.setOnClickListener(v -> showCaTrustInformation());
-        LinearLayout.LayoutParams caParams = new LinearLayout.LayoutParams(-1, dp(38));
-        caParams.topMargin = dp(9);
-        inspectorPanel.addView(caStatus, caParams);
-
-        TextView action = dockButton(captureRunning
-                ? "OPEN GAME & CAPTURE" : "START VPN RADAR",
-                captureRunning ? EMERALD_SIGNAL : CYAN_PLASMA);
+        boolean radarForThisApp = captureRunning && app.pkg.equals(captureTarget);
+        TextView action = dockButton(radarForThisApp ? "OPEN GAME & CAPTURE"
+                : captureRunning ? "START RADAR FOR THIS GAME" : "START VPN RADAR",
+                radarForThisApp ? EMERALD_SIGNAL : CYAN_PLASMA);
         action.setOnClickListener(v -> {
-            if (captureRunning) openGameAndCapture();
-            else toggleCapture();
+            if (captureRunning && app.pkg.equals(captureTarget)) openGameAndCapture();
+            else requestCaptureForActive();
         });
         LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(-1, dp(46));
-        actionParams.topMargin = dp(9);
+        actionParams.topMargin = dp(10);
         inspectorPanel.addView(action, actionParams);
 
         TextView limitation = text(
-                "HTTP PAYLOAD: ALLOWLISTED FIELDS ONLY  ·  HTTPS: SNI METADATA ONLY\n"
-                        + "NO PINNING BYPASS  ·  USER-CA TRUST DEPENDS ON THE TARGET APP",
+                "APP-SCOPED RADAR  ·  HTTP ALLOWLIST ONLY  ·  HTTPS BODY STAYS ENCRYPTED",
                 7.2f, TEXT_SECONDARY, Typeface.MONOSPACE);
         limitation.setGravity(Gravity.LEFT);
         limitation.setLineSpacing(dp(2), 1f);
         LinearLayout.LayoutParams limitParams = new LinearLayout.LayoutParams(-1, -2);
         limitParams.topMargin = dp(8);
         inspectorPanel.addView(limitation, limitParams);
-    }
-
-    private void showCaTrustInformation() {
-        boolean trusted = RenzoCaManager.isRenzoCaTrusted();
-        String message = trusted
-                ? "A certificate labelled RENZO Root CA is present in Android's CA store. "
-                    + "This does not mean AppsFlyer or Singular trusts user-installed CAs. "
-                    + "This build does not decrypt HTTPS or bypass certificate pinning."
-                : "No RENZO Root CA was found in Android's CA store. This build does not "
-                    + "ship a RENZO CA certificate or an HTTPS MITM engine, so there is "
-                    + "nothing safe to install with one tap. HTTPS request bodies remain encrypted.";
-        new AlertDialog.Builder(this)
-                .setTitle("RENZO CA / TRUST STATUS")
-                .setMessage(message)
-                .setNegativeButton("CLOSE", null)
-                .setPositiveButton("OPEN SECURITY SETTINGS", (dialog, which) -> {
-                    try {
-                        startActivity(RenzoCaManager.securitySettingsIntent());
-                    } catch (Exception e) {
-                        Toast.makeText(this, "Android security settings are unavailable",
-                                Toast.LENGTH_SHORT).show();
-                    }
-                })
-                .show();
     }
 
     private void openGameAndCapture() {
@@ -778,9 +791,16 @@ public class MainActivity extends Activity {
         cell.setPadding(dp(10), dp(9), dp(8), dp(9));
         cell.setMinimumHeight(dp(88));
         String signature = found.getOrDefault(app.pkg, "");
-        boolean adjustReady = signature.contains("ADJUST") && SdkParser.validGaid(gaid);
-        cell.setBackground(surface(adjustReady ? EMERALD_SIGNAL :
-                isActive ? CYAN_PLASMA : BORDER_SUBTLE, 16));
+        boolean adjustReady = signature.contains("ADJUST");
+        if (isActive) {
+            GradientDrawable selectedSurface = new GradientDrawable();
+            selectedSurface.setColor(0xFF0B2433);
+            selectedSurface.setCornerRadius(dp(16));
+            selectedSurface.setStroke(dp(2), CYAN_PLASMA);
+            cell.setBackground(selectedSurface);
+        } else {
+            cell.setBackground(surface(adjustReady ? EMERALD_SIGNAL : BORDER_SUBTLE, 16));
+        }
         cell.setLayoutParams(new AbsListView.LayoutParams(-1, dp(88)));
 
         ImageView icon = new ImageView(this);
@@ -790,14 +810,17 @@ public class MainActivity extends Activity {
         LinearLayout info = new LinearLayout(this);
         info.setOrientation(LinearLayout.VERTICAL);
         info.setPadding(dp(9), 0, 0, 0);
-        TextView name = text(app.label, 11, TEXT_PRIMARY, Typeface.create("sans-serif-bold", Typeface.NORMAL));
+        TextView name = text(app.label, 11, TEXT_PRIMARY,
+                Typeface.create("sans-serif-bold", Typeface.NORMAL));
         name.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         info.addView(name);
 
-        TextView status = text(isActive ? "ACTIVE TARGET" : "TAP TO INSPECT",
-                7.5f, isActive ? CYAN_PLASMA : TEXT_SECONDARY, Typeface.MONOSPACE);
+        TextView status = text(isActive ? "✓ SELECTED TARGET" : "TAP TO SELECT",
+                isActive ? 9f : 7.5f,
+                isActive ? CYAN_PLASMA : adjustReady ? EMERALD_SIGNAL : TEXT_SECONDARY,
+                Typeface.MONOSPACE);
         status.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(-1, -2);
         statusParams.topMargin = dp(3);
@@ -862,20 +885,38 @@ public class MainActivity extends Activity {
 
     private void activateTarget(App app) {
         if (app == null) return;
+        lastGridScrollY = mainScroll == null ? 0 : mainScroll.getScrollY();
         boolean changed = !app.pkg.equals(active);
         active = app.pkg;
         selected.clear();
         selected.add(app.pkg);
         store.setSelected(selected);
         store.setActive(active);
+
         if (!found.containsKey(app.pkg)) scan(app);
         renderInspector();
         refreshGrid();
-        if (changed) {
-            animateInspectorTransition();
-            if (captureRunning) startCaptureService();
-        }
+        showReturnToAppsButton();
+        scrollToInspector();
+
+        if (changed) animateInspectorTransition();
     }
+
+    private void scrollToInspector() {
+        if (mainScroll == null || inspectorSectionView == null) return;
+        mainScroll.post(() -> mainScroll.smoothScrollTo(0, inspectorSectionView.getTop()));
+    }
+
+    private void showReturnToAppsButton() {
+        if (returnToAppsButton == null) return;
+        returnToAppsButton.removeCallbacks(hideReturnToApps);
+        returnToAppsButton.setVisibility(View.VISIBLE);
+        returnToAppsButton.postDelayed(hideReturnToApps, 2800L);
+    }
+
+    private final Runnable hideReturnToApps = () -> {
+        if (returnToAppsButton != null) returnToAppsButton.setVisibility(View.GONE);
+    };
 
     private void updateFilterLabels() {
         if (filterAll == null) return;
@@ -1026,27 +1067,18 @@ public class MainActivity extends Activity {
     }
 
     private SdkParser.Sdk sdk() {
-        return active == null ? null : Records.choose(candidates(), store.choice(active));
-    }
-
-    private boolean needsChoice() {
-        return sdk() == null && candidates().size() > 1;
-    }
-
-    private void chooseSdk() {
+        if (active == null) return null;
         List<SdkParser.Sdk> options = candidates();
-        if (options.size() < 2) return;
-        String pkg = active;
-        String[] labels = new String[options.size()];
-        for (int i = 0; i < labels.length; i++) labels[i] = options.get(i).name();
-        new AlertDialog.Builder(this)
-                .setTitle("Choose telemetry SDK")
-                .setItems(labels, (dialog, index) -> {
-                    store.choose(pkg, options.get(index));
-                    renderInspector();
-                    refreshGrid();
-                })
-                .show();
+        if (options.isEmpty()) return null;
+
+        SdkParser.Sdk saved = store.choice(active);
+        if (saved != null && options.contains(saved)) return saved;
+
+        // A single SDK is selected automatically. For multi-SDK apps, keep the
+        // detector's stable order and expose the remaining SDKs as secondary types.
+        SdkParser.Sdk primary = options.get(0);
+        store.choose(active, primary);
+        return primary;
     }
 
     private String primaryId() {
@@ -1058,9 +1090,30 @@ public class MainActivity extends Activity {
 
     private String export() {
         SdkParser.Sdk current = sdk();
-        if (current == null) return null;
-        if (current == SdkParser.Sdk.ADJUST && SdkParser.validGaid(gaid)) return gaid;
-        return store.records.export(active, current);
+        if (current == null || active == null) return null;
+
+        String savedGaid = store.records.get(active, current, "gaid");
+        String effectiveGaid = SdkParser.validGaid(savedGaid) ? savedGaid : gaid;
+        if (!SdkParser.validGaid(effectiveGaid)) return null;
+
+        if (current == SdkParser.Sdk.ADJUST) return effectiveGaid;
+        if (current == SdkParser.Sdk.APPSFLYER) {
+            String afId = store.records.get(active, current, "af_id");
+            String aid = store.records.get(active, current, "aid");
+            String ua = store.records.get(active, current, "ua");
+            if (isEmpty(afId) || isEmpty(aid) || isEmpty(ua)) return null;
+            return String.join("|", effectiveGaid, afId, aid, ua);
+        }
+        if (current == SdkParser.Sdk.SINGULAR) {
+            String sdid = store.records.get(active, current, "sdid");
+            if (isEmpty(sdid)) return null;
+            return effectiveGaid + "|" + sdid;
+        }
+        return null;
+    }
+
+    private boolean isEmpty(String value) {
+        return value == null || value.trim().isEmpty();
     }
 
     private void loadGaid() {
@@ -1085,6 +1138,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (isDestroyed()) return;
                 gaid = finalValue;
+                store.setDeviceGaid(finalValue);
                 gaidValue.setText(finalStatus);
                 if (active != null && sdk() == SdkParser.Sdk.ADJUST) {
                     renderInspector();
@@ -1106,28 +1160,16 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void toggleCapture() {
-        if (captureRunning || RenzoVpnService.isRunning()) {
-            Intent stop = new Intent(this, RenzoVpnService.class)
-                    .setAction(RenzoVpnService.ACTION_STOP);
-            startService(stop);
-            captureRunning = false;
-            updateCaptureButton();
-            renderInspector();
-            return;
-        }
+    private void requestCaptureForActive() {
         if (active == null) {
-            Toast.makeText(this, "Choose an active target first", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Select a game first", Toast.LENGTH_SHORT).show();
             return;
         }
         if (!ensureNotificationPermission()) return;
 
         Intent permission = VpnService.prepare(this);
-        if (permission != null) {
-            startActivityForResult(permission, VPN_PERMISSION_REQUEST);
-        } else {
-            startCaptureService();
-        }
+        if (permission != null) startActivityForResult(permission, VPN_PERMISSION_REQUEST);
+        else startCaptureService();
     }
 
     private boolean ensureNotificationPermission() {
@@ -1147,11 +1189,15 @@ public class MainActivity extends Activity {
                                                      int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == NOTIFICATION_PERMISSION_REQUEST) {
-            Toast.makeText(this,
-                    grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED
-                            ? "Notifications enabled — tap START VPN RADAR again"
-                            : "Capture notifications are disabled",
-                    Toast.LENGTH_SHORT).show();
+            if (grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                Intent permission = VpnService.prepare(this);
+                if (permission != null) startActivityForResult(permission, VPN_PERMISSION_REQUEST);
+                else startCaptureService();
+            } else {
+                Toast.makeText(this, "Capture notifications are disabled",
+                        Toast.LENGTH_SHORT).show();
+            }
         }
     }
 
@@ -1165,30 +1211,12 @@ public class MainActivity extends Activity {
                 .putExtra(RenzoVpnService.EXTRA_TARGET_PACKAGE, active);
         try {
             startForegroundService(start);
-            if (captureButton != null) captureButton.setText("◌ CONNECTING…");
+
         } catch (Exception e) {
             Toast.makeText(this, "Could not start capture: " + e.getMessage(),
                     Toast.LENGTH_LONG).show();
         }
     }
-
-    private void updateCaptureButton() {
-        if (captureButton == null) return;
-        GradientDrawable background = new GradientDrawable();
-        background.setCornerRadius(dp(18));
-        background.setColor(captureRunning ? 0x3320D58A : CARD_GLASS);
-        background.setStroke(dp(1), captureRunning ? EMERALD_SIGNAL : CYAN_PLASMA);
-        captureButton.setBackground(background);
-        captureButton.setText(captureRunning ? "● RADAR LIVE" : "◉ ENGAGE CAPTURE");
-        captureButton.setTextColor(captureRunning ? EMERALD_SIGNAL : CYAN_PLASMA);
-    }
-
-    private final Runnable resetClearButton = () -> {
-        if (clearButton != null) {
-            clearButton.setText("✕  CLEAR CAPTURED");
-            clearButton.setTextColor(0xFFFF6B78);
-        }
-    };
 
     private void animateInspectorTransition() {
         if (inspectorPanel == null) return;

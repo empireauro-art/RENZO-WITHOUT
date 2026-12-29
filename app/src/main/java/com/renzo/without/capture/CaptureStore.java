@@ -19,10 +19,10 @@ import java.util.Set;
  */
 final class CaptureStore {
     private final Records records;
+    private final SharedPreferences preferences;
 
     CaptureStore(Context context) {
-        SharedPreferences preferences =
-                context.getSharedPreferences("records", Context.MODE_PRIVATE);
+        preferences = context.getSharedPreferences("records", Context.MODE_PRIVATE);
         records = new Records(new Records.Backend() {
             @Override public String get(String key) {
                 return preferences.getString(key, null);
@@ -63,6 +63,10 @@ final class CaptureStore {
         }
 
         result.fields.keySet().retainAll(allowed);
+        String deviceGaid = preferences.getString("device_gaid", null);
+        if (!result.fields.containsKey("gaid") && SdkParser.validGaid(deviceGaid)) {
+            result.fields.put("gaid", deviceGaid);
+        }
         if (!result.fields.isEmpty()) records.save(packageName, result, timeMillis);
     }
 }

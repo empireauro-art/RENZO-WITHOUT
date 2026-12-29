@@ -10,6 +10,7 @@ import android.net.ProxyInfo;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
+import android.system.OsConstants;
 
 import com.renzo.without.MainActivity;
 import com.renzo.without.parser.SdkParser;
@@ -31,6 +32,7 @@ public final class RenzoVpnService extends VpnService implements CaptureEngine {
     private static final String CHANNEL_ID = "renzo_prime_capture";
     private volatile boolean running;
     private static volatile boolean serviceRunning;
+    private static volatile String serviceRunningPackage;
     private String targetPackage;
     private ParcelFileDescriptor vpnInterface;
     private LocalProxyBridge proxy;
@@ -220,6 +222,10 @@ public final class RenzoVpnService extends VpnService implements CaptureEngine {
                     .setSession("RENZO PRIME · " + packageName)
                     .setMtu(1500)
                     .addAddress("10.77.0.1", 32)
+                    // Without an IPv6 address/route/DNS server Android blocks the entire
+                    // IPv6 family inside this VPN. Let IPv6 fall through to the underlying
+                    // network while the selected app's IPv4 HTTP proxy remains app-scoped.
+                    .allowFamily(OsConstants.AF_INET6)
                     .setHttpProxy(ProxyInfo.buildDirectProxy("127.0.0.1", LocalProxyBridge.PORT))
                     .addAllowedApplication(packageName);
 
@@ -230,6 +236,7 @@ public final class RenzoVpnService extends VpnService implements CaptureEngine {
 
             running = true;
             serviceRunning = true;
+            serviceRunningPackage = packageName;
             sendStatus(true, packageName,
                     "Local proxy ready · HTTP payload + TLS SNI only");
         } catch (Exception e) {
@@ -245,6 +252,7 @@ public final class RenzoVpnService extends VpnService implements CaptureEngine {
         boolean wasRunning = running;
         running = false;
         serviceRunning = false;
+        serviceRunningPackage = null;
         stopEngineResources();
         if (wasRunning) sendStatus(false, targetPackage, "Capture stopped");
     }
@@ -264,6 +272,7 @@ public final class RenzoVpnService extends VpnService implements CaptureEngine {
     private void stopEngineResources() {
         running = false;
         serviceRunning = false;
+        serviceRunningPackage = null;
         if (proxy != null) {
             proxy.close();
             proxy = null;
@@ -284,5 +293,9 @@ public final class RenzoVpnService extends VpnService implements CaptureEngine {
 
     public static boolean isRunning() {
         return serviceRunning;
+    }
+
+    public static String runningPackage() {
+        return serviceRunningPackage;
     }
 }

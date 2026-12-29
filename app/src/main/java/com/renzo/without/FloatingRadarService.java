@@ -55,10 +55,12 @@ public final class FloatingRadarService extends Service {
                 boolean complete = intent.getBooleanExtra("complete", false);
                 if (complete && targetPackage != null && targetPackage.equals(pkg)
                         && (sdkName == null || sdkName.equals(receivedSdk))) {
-                    setStatus("✓ CAPTURED");
+                    setStatus("SUCCESS ✓");
                     if (bubble != null) {
                         bubble.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM);
                     }
+                } else if (targetPackage != null && targetPackage.equals(pkg)) {
+                    setStatus("SCANNING " + displaySdk());
                 }
             } else if (RenzoVpnService.ACTION_STATUS.equals(action)) {
                 boolean running = intent.getBooleanExtra("running", false);
@@ -121,8 +123,8 @@ public final class FloatingRadarService extends Service {
                 : new Notification.Builder(this);
         return builder
                 .setSmallIcon(android.R.drawable.presence_online)
-                .setContentTitle("RENZO PRIME · Floating Radar")
-                .setContentText("Observing " + displaySdk() + " for the selected app.")
+                .setContentTitle("RENZO PRIME · " + displaySdk())
+                .setContentText("Scanning the selected app for attribution identifiers.")
                 .setContentIntent(openPending)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -145,9 +147,10 @@ public final class FloatingRadarService extends Service {
         root.addView(mark, new LinearLayout.LayoutParams(dp(38), dp(38)));
 
         statusText = new TextView(this);
-        statusText.setText("OBSERVING " + displaySdk());
+        statusText.setText("RENZO PRIME\nSCANNING " + displaySdk());
         statusText.setTextColor(0xFF7DF9FF);
-        statusText.setTextSize(9f);
+        statusText.setTextSize(8.5f);
+        statusText.setMaxLines(2);
         statusText.setTypeface(android.graphics.Typeface.create(
                 "sans-serif-bold", android.graphics.Typeface.NORMAL));
         statusText.setLetterSpacing(0.04f);
@@ -222,13 +225,14 @@ public final class FloatingRadarService extends Service {
         if (statusText == null) return;
         statusText.post(() -> {
             if (statusText == null) return;
-            statusText.setText(value);
-            statusText.setTextColor(value.startsWith("✓") ? 0xFF00E676 : 0xFF7DF9FF);
+            boolean success = value.startsWith("SUCCESS");
+            statusText.setText("RENZO PRIME\n" + value);
+            statusText.setTextColor(success ? 0xFF00E676 : 0xFF7DF9FF);
             if (bubble != null) {
                 GradientDrawable background = new GradientDrawable();
                 background.setColor(0xF0081120);
                 background.setCornerRadius(dp(28));
-                background.setStroke(dp(1), value.startsWith("✓") ? 0xFF00E676 : 0xFF00F0FF);
+                background.setStroke(dp(1), success ? 0xFF00E676 : 0xFF00F0FF);
                 bubble.setBackground(background);
             }
         });

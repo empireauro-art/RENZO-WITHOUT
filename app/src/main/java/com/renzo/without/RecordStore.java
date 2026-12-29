@@ -10,6 +10,7 @@ import java.util.*;
 
 final class RecordStore implements Records.Backend, CaptureEngine.Listener {
     private static final String DEX_CACHE_PREFIX = "dex_sdk/";
+    private static final String DEX_STABLE_PREFIX = "dex_sdk_stable/";
     private static final Set<String> ALLOWED_SDKS =
             new HashSet<>(Arrays.asList("APPSFLYER", "SINGULAR", "ADJUST"));
 
@@ -70,6 +71,18 @@ final class RecordStore implements Records.Backend, CaptureEngine.Listener {
         p.edit().putString("active", packageName).apply();
     }
 
+    String deviceGaid() {
+        return get("device_gaid");
+    }
+
+    void setDeviceGaid(String gaid) {
+        if (gaid == null || !SdkParser.validGaid(gaid)) {
+            p.edit().remove("device_gaid").apply();
+        } else {
+            p.edit().putString("device_gaid", gaid).apply();
+        }
+    }
+
     SdkParser.Sdk choice(String packageName) {
         String value = get("choice/" + packageName);
         if (value == null) return null;
@@ -87,7 +100,14 @@ final class RecordStore implements Records.Backend, CaptureEngine.Listener {
     }
 
     String cachedSdkScan(String packageName, long lastUpdateTime) {
-        if (packageName == null || lastUpdateTime <= 0L) return null;
+        if (packageName == null) return null;
+
+        // Once the user has identified this package's SDK, keep that classification
+        // stable across app relaunches and version updates. Only manual refresh replaces it.
+        String stable = p.getString(DEX_STABLE_PREFIX + packageName, null);
+        if (stable != null) return stable;
+
+        if (lastUpdateTime <= 0L) return null;
         return p.getString(scanKey(packageName, lastUpdateTime), null);
     }
 
@@ -109,7 +129,8 @@ final class RecordStore implements Records.Backend, CaptureEngine.Listener {
                 editor.remove(key);
             }
         }
-        editor.putString(currentKey, normalized).apply();
+        editor.putString(currentKey, normalized);
+        editor.putString(DEX_STABLE_PREFIX + packageName, normalized).apply();
     }
 
     private static String scanKey(String packageName, long lastUpdateTime) {
