@@ -208,7 +208,7 @@ public class MainActivity extends Activity {
         renderInspector();
         updateFilterLabels();
         if (savedInstanceState == null) {
-            animateEntrance(header, gaidSection, inspectorSection, radarSection);
+            animateEntrance(header, gaidSection, inspectorSectionView, radarSectionView);
             showBootSplash(stage);
         }
         loadApps(false);
